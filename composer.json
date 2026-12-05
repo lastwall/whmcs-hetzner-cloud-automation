@@ -1,0 +1,17 @@
+{
+    "name": "davodm/whmcs-hetzner-cloud",
+    "type": "project",
+    "authors": [
+        {
+            "name": "davodm",
+            "email": "irdavidnet@gmail.com"
+        }
+    ],
+    "minimum-stability": "stable",
+    "require": {},
+    "require-dev": {
+        "phpunit/phpunit": "^13.5",
+        "phpstan/phpstan": "^2.4",
+        "illuminate/database": "^13.45"
+    }
+}
