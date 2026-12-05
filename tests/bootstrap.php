@@ -43,6 +43,6 @@ require __DIR__ . '/TestCase.php';
 
 $moduleDir = __DIR__ . '/../modules/servers/hetznercloud/';
 
-foreach (['version', 'api', 'storage', 'lang', 'functions', 'setup', 'hetznercloud'] as $file) {
+foreach (['version', 'api', 'storage', 'lang', 'functions', 'setup', 'clientarea', 'hetznercloud'] as $file) {
     require_once $moduleDir . $file . '.php';
 }
