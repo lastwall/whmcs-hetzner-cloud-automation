@@ -512,7 +512,7 @@ function hetznercloud_GenerateConfigOptions($productId, $params = [], array $pri
     }
 
     try {
-        $product = Capsule::table('tblproducts')->where('id', $productId)->first(['name', 'configoption2']);
+        $product = Capsule::table('tblproducts')->where('id', $productId)->first(['name', 'configoption2', 'configoption3']);
         $productName = (string) ($product->name ?? '');
         $groupName = 'Hetzner Cloud - ' . ($productName ?: ('Product #' . $productId));
 
@@ -606,6 +606,18 @@ function hetznercloud_GenerateConfigOptions($productId, $params = [], array $pri
             if ($stale) {
                 Capsule::table('tblproductconfigoptions')->where('id', $stale)->update(['hidden' => 'on']);
                 $notes[] = 'the Server Type picker was hidden because this product already fixes its plan';
+            }
+
+            $rule = json_decode((string) hetznercloud_Setting('pricing_pid_' . $productId, ''), true);
+            $locationNote = hetznercloud_FitLocationOptions(
+                $groupId,
+                explode('|', $fixedType)[0],
+                explode('|', (string) ($product->configoption3 ?? ''))[0],
+                (float) ($prices['markup'] ?? $rule['markup'] ?? 0),
+                $params
+            );
+            if ($locationNote) {
+                $notes[] = $locationNote;
             }
         } else {
             // Plan picker is offered: make each plan carry its own price.
@@ -1105,4 +1117,61 @@ function hetznercloud_SyncPrices($force = false)
     }
 
     return $report;
+}
+
+/**
+ * Fit a fixed-plan product's Location picker to that plan: hide locations where
+ * Hetzner does not sell it (the order would fail after payment) and charge the
+ * price difference, with markup, for dearer locations. Never overwrites a set price.
+ *
+ * @return string note for the setup message, '' when nothing changed
+ */
+function hetznercloud_FitLocationOptions($groupId, $typeName, $baseLocation, $markupPercent, $params = [])
+{
+    $plan = null;
+    foreach (hetznercloud_ServerTypes($params) as $type) {
+        if ($type['name'] === $typeName) {
+            $plan = $type;
+        }
+    }
+
+    $optionId = (int) Capsule::table('tblproductconfigoptions')
+        ->where('gid', $groupId)
+        ->where('optionname', 'Location')
+        ->value('id');
+
+    if (!$plan || empty($plan['prices']) || !$optionId) {
+        return '';
+    }
+
+    $basePrice = $plan['prices'][$baseLocation] ?? min($plan['prices']);
+    $hidden = 0;
+    $priced = 0;
+
+    foreach (Capsule::table('tblproductconfigoptionssub')->where('configid', $optionId)->get(['id', 'optionname']) as $sub) {
+        $location = trim(explode('|', (string) $sub->optionname)[0]);
+        $sold = isset($plan['prices'][$location]);
+
+        Capsule::table('tblproductconfigoptionssub')->where('id', $sub->id)->update(['hidden' => $sold ? 0 : 1]);
+
+        if (!$sold) {
+            $hidden++;
+            continue;
+        }
+
+        $extra = hetznercloud_SalePrice($plan['prices'][$location] - $basePrice, $markupPercent);
+        if ($extra > 0 && hetznercloud_SetSubOptionPrice($sub->id, $extra)) {
+            $priced++;
+        }
+    }
+
+    $parts = [];
+    if ($hidden) {
+        $parts[] = "{$hidden} locations where " . strtoupper($typeName) . ' is not sold were hidden';
+    }
+    if ($priced) {
+        $parts[] = "{$priced} dearer locations priced at the difference";
+    }
+
+    return implode(', ', $parts);
 }

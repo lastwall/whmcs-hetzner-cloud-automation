@@ -219,6 +219,9 @@ cron re-prices it from Hetzner's latest price for its location, in every currenc
 their recurring amount; only new orders and upgrades use the new price. A plan Hetzner stops selling keeps
 its last price. Every price change is recorded in the module log.
 
+The *Location* picker of a generated product only offers locations where its plan is sold, and a dearer
+location (for example US or Singapore) costs the price difference plus your markup.
+
 > **One product per plan means no plan picker.** A generated product fixes its server type, so the
 > configurable option group deliberately leaves *Server Type* out; otherwise a customer could switch
 > from the cheapest plan to the largest in the cart at no extra cost. The rule is automatic: whenever a
@@ -492,6 +495,7 @@ Branches follow the major version: `version-1`, `version-2`, `version-3`.
 - White label: a *Brand name* setting replaces "Hetzner" across the client panel and its error messages; generic default product group name
 - Product generator: fixed EUR amount on top of the % markup
 - Daily price sync for generated products (WHMCS cron), plus a *Sync prices now* button
+- Location picker on generated products hides locations where the plan is not sold and charges the difference for dearer ones (#9)
 - Panel: addon settings for forced theme, footer, hidden technical details and custom CSS; toasts at the top centre; labelled power buttons on phones; clearer rebuild confirmation; created date is the service start date
 - Reads `server.location` (Hetzner is retiring `server.datacenter`), retries once on HTTP 429, keeps PHP alive through long resizes
 - GitHub Actions lint for PHP 7.4–8.3 and the panel script
