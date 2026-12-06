@@ -163,6 +163,10 @@ Settings on the addon's own configuration screen:
 |---------|---------|
 | Default panel language | Used when the client has no language of their own |
 | Accent colour | Hex colour for buttons and highlights in the panel |
+| Panel theme | `auto` follows the visitor's system and shows a light/dark switch; `light` or `dark` forces that theme and hides the switch |
+| Show module footer | Show or hide the version + GitHub footer under the panel |
+| Hide technical details | Hide plan name, server ID and created date from clients (staff still see them) |
+| Custom CSS | Extra CSS loaded after the module stylesheet in the client panel; target `.hc` and its `--hc-*` variables |
 | Auto-create custom fields | Create `serverID` / `ssh_key` automatically when a product needs them |
 | Clean up on termination | Delete floating IPs, volumes, snapshots, firewalls, networks and SSH keys with the server |
 | Status refresh | Client-side polling interval in seconds (0 disables) |
@@ -188,14 +192,15 @@ truncated or line-broken paste is obvious at a glance.
 
 ### 4. Create the products — automatically
 
-**Addons → Hetzner Cloud → Create products** lists every non-deprecated server type with its Hetzner
-monthly price. Choose:
+**Addons → Hetzner Cloud → Create products** lists every non-deprecated server type with its cheapest Hetzner
+monthly price, excluding VAT. Products are priced for the location you pick, and plans not sold there are
+skipped. Choose:
 
 | Control | Effect |
 |---------|--------|
 | Product group | An existing WHMCS group, or *create new* using the name beside it |
 | Location / OS image | Written into the new product's module settings |
-| Markup % | Sale price = Hetzner price × (1 + markup). The **Your price** column updates as you type |
+| Markup % | Sale price = Hetzner net price at the chosen location × (1 + markup), converted with your WHMCS EUR exchange rate. The **Your price** column previews from the cheapest location |
 | Setup fee, hostname prefix, auto setup | Applied to every product created in this run |
 
 ![Product generator](docs/screenshots/addon-create.png)
@@ -371,9 +376,11 @@ legacy `mysql_*` or `*_query()` calls remain. Every file parses clean under PHP 
 | Control | How |
 |---|---|
 | **Client authorisation** | The JSON endpoint is the WHMCS product-details route, so WHMCS has already proven the service belongs to the logged-in client before the module sees it |
-| **Admin authorisation** | `admin.php` checks the WHMCS admin session on every call via `CurrentUser`, falling back to the session key |
+| **Admin authorisation** | `admin.php` checks the WHMCS admin session on every call via `CurrentUser`, falling back to the session key. It does not check the admin's role permissions: any logged-in admin can use the panel |
 | **CSRF** | Session token, constant-time compared, on every state change — client panel, admin panel **and** the addon page. Read-only calls are GET; everything that changes state is POST-only |
-| **Resource ownership** | All 12 mutating resource actions re-check the Hetzner label before touching a floating IP, firewall, network, snapshot or SSH key — a customer cannot reach another customer's resource by guessing an id |
+| **Resource ownership** | All 12 mutating resource actions re-check the Hetzner label before touching a floating IP, firewall, network, snapshot or SSH key — a customer cannot reach another customer's resource by guessing an id 
+| **Images and ISOs** | Rebuild accepts only public catalogue images and ISO mounting only public ISOs; snapshots and backups go through the ownership-checked restore action, so a shared Hetzner project never exposes one customer's disk to another |
+| **Module log** | Root passwords and console credentials are masked before responses reach the WHMCS module log |
 | **Feature gating** | Disabling a feature hides the UI *and* rejects the matching API call |
 | **SQL injection** | Capsule query builder throughout; the single `selectRaw` is a constant `COUNT(*)` with no user input |
 | **XSS** | Server-rendered output escapes with `htmlspecialchars(ENT_QUOTES)`; the front-end escapes every API value before insertion; chart tooltips are canvas-drawn, not DOM |
@@ -469,6 +476,14 @@ Branches follow the major version: `version-1`, `version-2`, `version-3`.
 ---
 
 ## 🔄 Version history
+
+### 3.1.0
+- Security: rebuild and ISO mount restricted to public images (a client could rebuild from another customer's snapshot); passwords masked in the module log; firewall IPs validated (a bare IP no longer opens a rule to everyone); suspended services can no longer change anything from the client area
+- Product generator: net prices per location, real EUR conversion, swapped *Auto setup* labels fixed, Enter key creates the ticked plans, duplicate check by plan + location, honest descriptions
+- Terminate works without a server and deletes the server before its firewalls and networks; floating IP delete waits for the unassign
+- Panel: addon settings for forced theme, footer, hidden technical details and custom CSS; toasts at the top centre; labelled power buttons on phones; clearer rebuild confirmation; created date is the service start date
+- Reads `server.location` (Hetzner is retiring `server.datacenter`), retries once on HTTP 429, keeps PHP alive through long resizes
+- GitHub Actions lint for PHP 7.4–8.3 and the panel script
 
 ### 3.0.0
 - Full rewrite of the PHP layer, template and JavaScript

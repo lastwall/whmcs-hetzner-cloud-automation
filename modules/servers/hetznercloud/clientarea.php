@@ -158,9 +158,19 @@ function hetznercloud_HandleAjax($params, $action)
         if (!hetznercloud_CheckCsrf($_POST['token'] ?? '')) {
             hetznercloud_Json(['success' => false, 'message' => hetznercloud_L('session_expired')], 403);
         }
+
+        // A suspended client must not power the server back on or change anything.
+        if (($params['status'] ?? 'Active') !== 'Active') {
+            hetznercloud_Json(['success' => false, 'message' => hetznercloud_L('feature_disabled')], 403);
+        }
     }
 
     $feature = hetznercloud_ActionFeature($action);
+
+    // Snapshots and backups share the restore action; either switch allows it.
+    if ($action === 'image_restore' && !empty($options['allow_snapshots'])) {
+        $feature = null;
+    }
 
     if ($feature && empty($options[$feature])) {
         hetznercloud_Json(['success' => false, 'message' => hetznercloud_L('feature_disabled')], 403);
@@ -177,6 +187,36 @@ function hetznercloud_HandleAjax($params, $action)
         'message' => (string) $result['message'],
         'data' => $result['data'] ?? null,
     ]);
+}
+
+/**
+ * WHMCS registration date of the service (Y-m-d), or '' when unset.
+ */
+function hetznercloud_ServiceRegDate($params)
+{
+    try {
+        $date = (string) \WHMCS\Database\Capsule::table('tblhosting')->where('id', (int) ($params['serviceid'] ?? 0))->value('regdate');
+    } catch (\Exception $e) {
+        return '';
+    }
+
+    return ($date === '' || strpos($date, '0000') === 0) ? '' : $date;
+}
+
+/**
+ * True when $value is the id or name of an entry in a catalogue list (Images/Isos).
+ */
+function hetznercloud_InCatalogue(array $list, $value)
+{
+    if ($value === '') {
+        return false;
+    }
+    foreach ($list as $entry) {
+        if ((string) $entry['id'] === $value || (string) $entry['name'] === $value) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**
@@ -258,7 +298,12 @@ function hetznercloud_Dispatch($params, $action, $options)
             return hetznercloud_ResetRootPassword($params);
 
         case 'rebuild':
-            return hetznercloud_Rebuild($params, trim((string) ($post['image'] ?? '')));
+            // Public catalogue images only; snapshots/backups go through image_restore's ownership check.
+            $image = trim((string) ($post['image'] ?? ''));
+            if (!hetznercloud_InCatalogue(hetznercloud_Images($params), $image)) {
+                return hetznercloud_Fail(hetznercloud_L('select_os'));
+            }
+            return hetznercloud_Rebuild($params, $image);
 
         case 'rescue':
             return hetznercloud_Rescue($params, ($post['enable'] ?? '') === '1', $post['type'] ?? 'linux64');
@@ -272,7 +317,15 @@ function hetznercloud_Dispatch($params, $action, $options)
         /* ---- ISO ---- */
 
         case 'iso_attach':
-            return hetznercloud_AttachIso($params, trim((string) ($post['iso'] ?? '')));
+            // Public ISOs only; private ones in the shared project may belong to another customer.
+            $iso = trim((string) ($post['iso'] ?? ''));
+            $publicIsos = array_filter(hetznercloud_Isos($params), function ($entry) {
+                return $entry['type'] === 'public';
+            });
+            if (!hetznercloud_InCatalogue($publicIsos, $iso)) {
+                return hetznercloud_Fail('No ISO selected.');
+            }
+            return hetznercloud_AttachIso($params, $iso);
 
         case 'iso_detach':
             return hetznercloud_DetachIso($params);
@@ -437,13 +490,18 @@ function hetznercloud_Summary($params, $options = null)
         'architecture' => $type['architecture'] ?? 'x86',
         // Older servers can come back without the city set; fall back through
         // the other location fields so the panel never shows an empty "()".
-        'location' => $server['datacenter']['location']['city']
+        // Hetzner is phasing out server.datacenter in favour of server.location; read both.
+        'location' => $server['location']['city']
+            ?? $server['datacenter']['location']['city']
+            ?? $server['location']['description']
             ?? $server['datacenter']['location']['description']
+            ?? $server['location']['name']
             ?? $server['datacenter']['location']['name']
             ?? '',
-        'country' => $server['datacenter']['location']['country'] ?? '',
+        'country' => $server['location']['country'] ?? $server['datacenter']['location']['country'] ?? '',
         'datacenter' => $server['datacenter']['name'] ?? '',
-        'created' => $server['created'] ?? '',
+        // The service's own start date: a server reassigned to a new order is older than the service.
+        'created' => hetznercloud_ServiceRegDate($params) ?: ($server['created'] ?? ''),
         'backups' => !empty($server['backup_window']),
         'backup_window' => $server['backup_window'] ?? '',
         'rescue' => !empty($server['rescue_enabled']),
@@ -533,6 +591,11 @@ function hetznercloud_PanelConfig($params, $context = 'client')
         'moduleUrl' => $isAdmin ? '../modules/servers/hetznercloud/' : 'modules/servers/hetznercloud/',
         'version' => HETZNERCLOUD_VERSION,
         'accent' => $accent,
+        'theme' => in_array(hetznercloud_Setting('theme', 'auto'), ['light', 'dark'], true) ? hetznercloud_Setting('theme') : 'auto',
+        'branding' => hetznercloud_Setting('show_branding', 'on') === 'on',
+        // Staff always see the full facts; the switch only trims the client view.
+        'hideDetails' => !$isAdmin && hetznercloud_Setting('hide_details', '') === 'on',
+        'customCss' => $isAdmin ? '' : (string) hetznercloud_Setting('custom_css', ''),
         'poll' => max(0, (int) hetznercloud_Setting('poll_interval', 15)),
         'rtl' => !$isAdmin && hetznercloud_IsRtl($params),
         'lang' => hetznercloud_LangArray($params),

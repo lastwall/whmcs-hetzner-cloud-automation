@@ -40,9 +40,11 @@ function hetznercloud_AvailableLanguages()
  */
 function hetznercloud_CurrentLanguage($params = [])
 {
+    // Session first: it is what the visitor picked in WHMCS right now, and the
+    // parameterless hetznercloud_L() calls (toasts, errors) can see it too.
     $candidates = [
-        $params['clientsdetails']['language'] ?? '',
         $_SESSION['Language'] ?? '',
+        $params['clientsdetails']['language'] ?? '',
         function_exists('hetznercloud_Setting') ? hetznercloud_Setting('default_language', '') : '',
     ];
 

@@ -394,7 +394,8 @@
 
 /* ---------- toasts --------------------------------------------------- */
 
-.hc-toasts { position: fixed; z-index: 99999; bottom: 20px; inset-inline-end: 20px; display: grid; gap: 8px; max-width: min(360px, calc(100vw - 40px)); }
+/* Top centre: a corner toast was easy to miss after an action. */
+.hc-toasts { position: fixed; z-index: 99999; top: 20px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; width: max-content; max-width: min(440px, calc(100vw - 32px)); }
 .hc-toast {
     display: flex;
     align-items: flex-start;
@@ -489,8 +490,8 @@
 @media (max-width: 640px) {
     .hc-hero { padding: 14px; }
     .hc-hero__actions { width: 100%; }
-    .hc-hero__actions .hc-btn { flex: 1 1 auto; justify-content: center; }
-    .hc-hero__actions .hc-btn span { display: none; }
+    /* Two labelled buttons per row: icons alone left users guessing which one powers off. */
+    .hc-hero__actions .hc-btn { flex: 1 1 calc(50% - 8px); justify-content: center; }
     .hc-card { padding: 14px; }
     .hc-chart { height: 200px; }
     .hc-filters__end { margin-inline-start: 0; width: 100%; }

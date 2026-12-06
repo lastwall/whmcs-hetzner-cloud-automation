@@ -49,6 +49,32 @@ function hetznercloud_config()
                 'Default' => '#d50c2d',
                 'Description' => 'Hex colour for buttons and highlights in the client panel.',
             ],
+            'theme' => [
+                'FriendlyName' => 'Panel theme',
+                'Type' => 'dropdown',
+                'Options' => 'auto,light,dark',
+                'Default' => 'auto',
+                'Description' => 'auto follows the visitor\'s system and shows a light/dark switch; light or dark forces that theme and hides the switch.',
+            ],
+            'show_branding' => [
+                'FriendlyName' => 'Show module footer',
+                'Type' => 'yesno',
+                'Default' => 'on',
+                'Description' => 'Show the "Hetzner Cloud module" version and GitHub link under the panel.',
+            ],
+            'hide_details' => [
+                'FriendlyName' => 'Hide technical details',
+                'Type' => 'yesno',
+                'Default' => '',
+                'Description' => 'Hide the plan name, server ID and created date from clients (staff still see them).',
+            ],
+            'custom_css' => [
+                'FriendlyName' => 'Custom CSS',
+                'Type' => 'textarea',
+                'Rows' => '6',
+                'Default' => '',
+                'Description' => 'Extra CSS for the client panel, loaded after the module stylesheet. Target <code>.hc</code> and its <code>--hc-*</code> variables.',
+            ],
             'auto_setup' => [
                 'FriendlyName' => 'Auto-create custom fields',
                 'Type' => 'yesno',
@@ -273,7 +299,7 @@ function hetznercloud_AddonActions($tab)
                 'markup' => (float) ($_POST['markup'] ?? 0),
                 'setupfee' => (float) ($_POST['setupfee'] ?? 0),
                 'prefix' => trim($_POST['prefix'] ?? '') ?: 'vps',
-                'autosetup' => $_POST['autosetup'] ?? 'payment',
+                'autosetup' => in_array($_POST['autosetup'] ?? '', ['payment', 'order', 'on', ''], true) ? ($_POST['autosetup'] ?? 'payment') : 'payment',
             ];
 
             $selected = !empty($_POST['single'])
@@ -601,6 +627,8 @@ function hetznercloud_AddonTabCreate($token)
 
     echo '<form method="post" action="' . hetznercloud_E(hetznercloud_AddonUrl('create', 'create_products')) . '">';
     echo '<input type="hidden" name="token" value="' . hetznercloud_E($token) . '">';
+    // First submit button in the form is what Enter triggers: make it "create selected", not the first row's Create.
+    echo '<button type="submit" style="position:absolute;left:-9999px" aria-hidden="true" tabindex="-1"></button>';
 
     echo '<div class="hc-inline" style="margin-bottom:14px">';
 
@@ -636,8 +664,8 @@ function hetznercloud_AddonTabCreate($token)
 
     echo '<div class="hc-field"><label>Auto setup</label><select class="hc-select" name="autosetup">'
         . '<option value="payment">On first payment</option>'
-        . '<option value="on">On order</option>'
-        . '<option value="order">On manual approval</option>'
+        . '<option value="order">On order</option>'
+        . '<option value="on">On manual approval</option>'
         . '<option value="">Off</option></select></div>';
 
     echo '</div>';
@@ -665,9 +693,9 @@ function hetznercloud_AddonTabCreate($token)
     echo '</tbody></table></div>';
 
     echo '<p style="margin-top:14px"><button class="hc-btn hc-btn--accent" type="submit">Create selected products</button>'
-        . '<span class="hc-muted" style="margin-inline-start:10px">Prices are Hetzner gross EUR'
+        . '<span class="hc-muted" style="margin-inline-start:10px">Prices are Hetzner net EUR, excluding VAT'
         . ($currency && strtoupper($currency) !== 'EUR'
-            ? ', written into your default currency (' . hetznercloud_E($currency) . ') without conversion — review after import'
+            ? ', converted to ' . hetznercloud_E($currency) . ' with the EUR exchange rate from Setup > Currencies (without an EUR currency the amount is used unconverted)'
             : '')
         . '.</span></p>';
 

@@ -329,7 +329,7 @@ function hetznercloud_ConfigurableOptionDefinitions($params = [], $includeServer
 }
 
 /**
- * Monthly gross price Hetzner charges for one floating IP.
+ * Monthly net price Hetzner charges for one floating IP.
  */
 function hetznercloud_FloatingIpCost($params = [])
 {
@@ -341,16 +341,16 @@ function hetznercloud_FloatingIpCost($params = [])
                 continue;
             }
             foreach ((array) ($entry['prices'] ?? []) as $price) {
-                $gross = (float) ($price['price_monthly']['gross'] ?? 0);
-                if ($gross > 0) {
-                    return $gross;
+                $net = (float) ($price['price_monthly']['net'] ?? 0);
+                if ($net > 0) {
+                    return $net;
                 }
             }
         }
     }
 
     // Legacy shape, then a sane default if the price list is unavailable.
-    $legacy = (float) ($pricing['floating_ip']['price_monthly']['gross'] ?? 0);
+    $legacy = (float) ($pricing['floating_ip']['price_monthly']['net'] ?? 0);
 
     return $legacy > 0 ? $legacy : 0.60;
 }
@@ -374,24 +374,48 @@ function hetznercloud_SetSubOptionPrice($subId, $monthly, $onlyIfUnset = true)
         }
     }
 
-    $currencies = Capsule::table('tblcurrencies')->get(['id', 'rate', 'default']);
-
-    if (!count($currencies)) {
-        $currencies = [(object) ['id' => 1, 'rate' => 1, 'default' => 1]];
-    }
-
-    foreach ($currencies as $currency) {
-        $isDefault = !empty($currency->default);
-        $rate = (float) ($currency->rate ?: 1);
-        $price = round($monthly * ($isDefault ? 1 : ($rate ?: 1)), 2);
-
+    foreach (hetznercloud_EurFactors() as $currencyId => $factor) {
         Capsule::table('tblpricing')->updateOrInsert(
-            ['type' => 'configoptions', 'currency' => (int) $currency->id, 'relid' => (int) $subId],
-            ['monthly' => $price]
+            ['type' => 'configoptions', 'currency' => (int) $currencyId, 'relid' => (int) $subId],
+            ['monthly' => round($monthly * $factor, 2)]
         );
     }
 
     return true;
+}
+
+/**
+ * Multiplier that turns a Hetzner EUR amount into each WHMCS currency, keyed by currency id.
+ *
+ * WHMCS rates are "units per 1 default currency", so EUR -> X is rate(X) / rate(EUR).
+ */
+function hetznercloud_EurFactors()
+{
+    $currencies = Capsule::table('tblcurrencies')->get(['id', 'code', 'rate', 'default']);
+
+    if (!count($currencies)) {
+        return [1 => 1.0];
+    }
+
+    $eurRate = null;
+    foreach ($currencies as $currency) {
+        if (strtoupper((string) $currency->code) === 'EUR') {
+            $eurRate = !empty($currency->default) ? 1.0 : (float) $currency->rate;
+        }
+    }
+
+    // shortcut: with no EUR currency in WHMCS the EUR amount is used as-is in the default currency (the addon warns about this).
+    if (!$eurRate) {
+        $eurRate = 1.0;
+    }
+
+    $factors = [];
+    foreach ($currencies as $currency) {
+        $rate = !empty($currency->default) ? 1.0 : (float) ($currency->rate ?: 1);
+        $factors[(int) $currency->id] = $rate / $eurRate;
+    }
+
+    return $factors;
 }
 
 /**
@@ -497,7 +521,16 @@ function hetznercloud_GenerateConfigOptions($productId, $params = [], array $pri
         $fixedType = trim((string) ($product->configoption2 ?? ''));
         $includeServerType = $fixedType === '';
 
-        $groupId = (int) Capsule::table('tblproductconfiggroups')->where('name', $groupName)->value('id');
+        // Prefer the group already linked to this product, so renaming the product never adds a second set of options.
+        $groupId = (int) Capsule::table('tblproductconfiglinks')
+            ->join('tblproductconfiggroups', 'tblproductconfiggroups.id', '=', 'tblproductconfiglinks.gid')
+            ->where('tblproductconfiglinks.pid', $productId)
+            ->where('tblproductconfiggroups.name', 'like', 'Hetzner Cloud - %')
+            ->value('tblproductconfiggroups.id');
+
+        if (!$groupId) {
+            $groupId = (int) Capsule::table('tblproductconfiggroups')->where('name', $groupName)->value('id');
+        }
 
         if (!$groupId) {
             $groupId = (int) Capsule::table('tblproductconfiggroups')->insertGetId([
@@ -743,7 +776,7 @@ function hetznercloud_EnsureProductGroup($name)
         'name' => $name,
         'slug' => hetznercloud_UniqueSlug('tblproductgroups', $name),
         'headline' => $name,
-        'tagline' => 'Cloud servers powered by Hetzner',
+        'tagline' => 'Cloud servers',
         'orderfrmtpl' => '',
         'disabledgateways' => '',
         'hidden' => 0,
@@ -759,20 +792,12 @@ function hetznercloud_EnsureProductGroup($name)
  */
 function hetznercloud_SetProductPricing($productId, $monthly, $setupFee = 0)
 {
-    $currencies = Capsule::table('tblcurrencies')->get(['id', 'rate', 'default']);
-
-    if (!count($currencies)) {
-        $currencies = [(object) ['id' => 1, 'rate' => 1, 'default' => 1]];
-    }
-
-    foreach ($currencies as $currency) {
-        $rate = (float) ($currency->rate ?: 1);
-        $isDefault = !empty($currency->default);
-        $price = round($monthly * ($isDefault ? 1 : ($rate ?: 1)), 2);
-        $setup = round($setupFee * ($isDefault ? 1 : ($rate ?: 1)), 2);
+    foreach (hetznercloud_EurFactors() as $currencyId => $factor) {
+        $price = round($monthly * $factor, 2);
+        $setup = round($setupFee * $factor, 2);
 
         Capsule::table('tblpricing')->updateOrInsert(
-            ['type' => 'product', 'currency' => (int) $currency->id, 'relid' => (int) $productId],
+            ['type' => 'product', 'currency' => (int) $currencyId, 'relid' => (int) $productId],
             [
                 'msetupfee' => $setup,
                 'qsetupfee' => -1,
@@ -828,7 +853,7 @@ function hetznercloud_ProductConfigOptions($type, array $choices)
         'configoption12' => (string) ($choices['snapshot_limit'] ?? 3),
         'configoption13' => (string) ($choices['firewall_limit'] ?? 2),
         'configoption14' => '10',
-        'configoption15' => '10',
+        'configoption15' => '20',
         'configoption16' => (string) ($choices['network_limit'] ?? 1),
         'configoption17' => 'No',
     ];
@@ -863,10 +888,25 @@ function hetznercloud_CreateProductFromType($typeName, array $choices)
     try {
         $configOptions = hetznercloud_ProductConfigOptions($type, $choices);
 
+        // Price at the product's own location: US/SG cost more, and not every plan is sold everywhere.
+        $location = explode('|', $configOptions['configoption3'])[0];
+        if (!isset($type['prices'][$location])) {
+            return ['success' => false, 'message' => strtoupper($typeName) . ": not offered in {$location} - skipped.", 'pid' => 0];
+        }
+        $type['price'] = $type['prices'][$location];
+
+        // Match on the stored values, not the "value|Label" text, which changes when Hetzner renames things.
         $existing = Capsule::table('tblproducts')
             ->where('servertype', 'hetznercloud')
-            ->where('configoption2', $configOptions['configoption2'])
-            ->where('configoption3', $configOptions['configoption3'])
+            ->where('retired', 0)
+            ->where(function ($query) use ($configOptions) {
+                $query->where('configoption2', explode('|', $configOptions['configoption2'])[0])
+                    ->orWhere('configoption2', 'like', explode('|', $configOptions['configoption2'])[0] . '|%');
+            })
+            ->where(function ($query) use ($location) {
+                $query->where('configoption3', $location)
+                    ->orWhere('configoption3', 'like', $location . '|%');
+            })
             ->first(['id', 'name']);
 
         if ($existing) {
@@ -883,9 +923,9 @@ function hetznercloud_CreateProductFromType($typeName, array $choices)
         $name = strtoupper($type['name']) . ' - ' . $type['cores'] . ' vCPU / '
             . $type['memory'] . ' GB RAM / ' . $type['disk'] . ' GB';
 
-        $description = $type['cores'] . ' dedicated ' . ($type['cpu_type'] === 'dedicated' ? 'vCPU cores' : 'vCPU')
+        $description = $type['cores'] . ($type['cpu_type'] === 'dedicated' ? ' dedicated' : ' shared') . ' vCPU'
             . ', ' . $type['memory'] . ' GB RAM, ' . $type['disk'] . ' GB NVMe SSD, '
-            . strtoupper($type['architecture']) . ', 20 TB traffic included.';
+            . strtoupper($type['architecture']) . '.';
 
         $columns = array_flip(Capsule::schema()->getColumnListing('tblproducts'));
 

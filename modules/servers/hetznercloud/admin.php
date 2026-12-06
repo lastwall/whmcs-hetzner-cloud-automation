@@ -224,7 +224,8 @@ function hetznercloud_AdminEndpoint()
     }
 
     // Staff are not subject to the per-product feature switches.
-    $options = hetznercloud_ElevateOptions(hetznercloud_Options($params));
+    hetznercloud_StaffMode(true);
+    $options = hetznercloud_Options($params);
 
     $result = hetznercloud_Dispatch($params, $action, $options);
 

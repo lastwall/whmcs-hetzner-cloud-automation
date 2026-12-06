@@ -61,7 +61,7 @@
     function date(value) {
         if (!value) { return '-'; }
         var parsed = new Date(value);
-        return isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString();
+        return esc(isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString());
     }
 
     /* ------------------------------------------------------------------ api */
@@ -175,7 +175,7 @@
                 + '<div class="hc-note ' + (config.danger ? 'hc-note--bad' : '') + '">' + config.body + '</div>'
                 + (needsWord
                     ? '<div class="hc-field"><label>' + esc(t('type_confirm', { word: config.requireWord })) + '</label>'
-                        + '<input type="text" class="hc-input" id="hc-confirm-word" autocomplete="off"></div>'
+                        + '<input type="text" class="hc-input" id="hc-confirm-word" autocomplete="off" placeholder="' + esc(config.requireWord) + '"></div>'
                     : '')
                 + '<div class="hc-modal__foot">'
                 + '<button type="button" class="hc-btn" data-modal-close>' + esc(t('cancel')) + '</button>'
@@ -250,7 +250,12 @@
         }
     }
 
-    try { applyTheme(localStorage.getItem(themeKey)); } catch (e) { /* private mode */ }
+    // An admin-forced theme wins over the visitor's saved choice (the switch is not rendered then).
+    if (CFG.theme === 'dark' || CFG.theme === 'light') {
+        applyTheme(CFG.theme);
+    } else {
+        try { applyTheme(localStorage.getItem(themeKey)); } catch (e) { /* private mode */ }
+    }
 
     var themeButton = document.getElementById('hc-theme');
     if (themeButton) {
@@ -328,7 +333,7 @@
     function paintStatus(state) {
         if (statusDot) { statusDot.dataset.tone = state.tone || 'muted'; }
         if (statusText) {
-            var extra = summary.available ? ' · ' + (summary.type || '') + ' · ' + (summary.location || '') : '';
+            var extra = summary.available ? (CFG.hideDetails ? '' : ' · ' + (summary.type || '')) + ' · ' + (summary.location || '') : '';
             statusText.textContent = (state.label || '') + extra;
         }
     }
@@ -489,6 +494,11 @@
                 : '<span class="hc-chip">' + esc(t('disabled')) + '</span>'],
             [t('server_id'), '#' + esc(data.id)]
         ];
+
+        if (CFG.hideDetails) {
+            var hidden = [t('server_type'), t('created'), t('server_id')];
+            rows = rows.filter(function (row) { return hidden.indexOf(row[0]) === -1; });
+        }
 
         if (data.iso) {
             rows.push([t('iso'), '<span class="hc-chip hc-chip--warn">' + esc(data.iso) + '</span>']);
@@ -1413,7 +1423,7 @@
 
     function ruleRow(rule) {
         rule = rule || { direction: 'in', protocol: 'tcp', port: '', ips: '', description: '' };
-        var ips = rule.source_ips || rule.destination_ips || [];
+        var ips = rule.ips || [];
 
         return '<tr>'
             + '<td><select class="hc-select" data-rule="direction">'
@@ -1877,8 +1887,8 @@
                     var prices = item.choices
                         .filter(function (choice) { return choice.monthly > 0; })
                         .map(function (choice) {
-                            return esc(choice.label) + ': ' + (data.prefix || '')
-                                + choice.monthly.toFixed(2) + (data.suffix || '');
+                            return esc(choice.label) + ': ' + esc(data.prefix || '')
+                                + choice.monthly.toFixed(2) + esc(data.suffix || '');
                         }).join('<br>');
 
                     return [

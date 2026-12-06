@@ -77,7 +77,14 @@ function hetznercloud_PanelHtml(array $cfg)
 
     $html = '<link href="' . hetznercloud_Asset($cfg['moduleUrl'], 'style.css') . '" rel="stylesheet">';
 
-    $html .= '<div class="hc" id="hc-app" dir="' . ($cfg['rtl'] ? 'rtl' : 'ltr')
+    if (!empty($cfg['customCss'])) {
+        // Admin-written CSS; only stop it from closing the <style> element early.
+        $html .= '<style>' . str_ireplace('</style', '', $cfg['customCss']) . '</style>';
+    }
+
+    $theme = ($cfg['theme'] ?? 'auto') === 'auto' ? '' : ' data-theme="' . hetznercloud_E($cfg['theme']) . '"';
+
+    $html .= '<div class="hc" id="hc-app"' . $theme . ' dir="' . ($cfg['rtl'] ? 'rtl' : 'ltr')
         . '" style="--hc-accent: ' . hetznercloud_E($cfg['accent']) . ';">';
 
     $html .= '<noscript><div class="hc-note hc-note--warn">This control panel needs JavaScript enabled.</div></noscript>';
@@ -91,7 +98,7 @@ function hetznercloud_PanelHtml(array $cfg)
         . '</h2><p id="hc-status-text">'
         . hetznercloud_E(implode(' · ', array_filter([
             $summary['status']['label'],
-            $summary['available'] ? $summary['type'] : '',
+            $summary['available'] && empty($cfg['hideDetails']) ? $summary['type'] : '',
             $summary['available'] ? $summary['location'] : '',
         ], function ($v) { return is_string($v) && $v !== ''; })))
         . '</p></div></div>';
@@ -118,8 +125,10 @@ function hetznercloud_PanelHtml(array $cfg)
             . '<span>' . $l('console') . '</span></button>';
     }
 
-    $html .= '<button type="button" class="hc-icon-btn" id="hc-theme" title="Theme">'
-        . '<svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>';
+    if (($cfg['theme'] ?? 'auto') === 'auto') {
+        $html .= '<button type="button" class="hc-icon-btn" id="hc-theme" title="Theme">'
+            . '<svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>';
+    }
 
     $html .= '</div></header>';
 
@@ -339,8 +348,10 @@ function hetznercloud_PanelHtml(array $cfg)
 
     $html .= '</main>';
 
-    $html .= '<footer class="hc-foot"><span>Hetzner Cloud module v' . $version . '</span>'
-        . '<a href="https://github.com/lastwall/whmcs-hetzner-cloud-automation" target="_blank" rel="noopener">GitHub</a></footer>';
+    if (!empty($cfg['branding'])) {
+        $html .= '<footer class="hc-foot"><span>Hetzner Cloud module v' . $version . '</span>'
+            . '<a href="https://github.com/lastwall/whmcs-hetzner-cloud-automation" target="_blank" rel="noopener">GitHub</a></footer>';
+    }
 
     $html .= '<div class="hc-toasts" id="hc-toasts" aria-live="polite"></div>';
     $html .= '<div class="hc-modal" id="hc-modal" hidden><div class="hc-modal__box" role="dialog" aria-modal="true"></div></div>';

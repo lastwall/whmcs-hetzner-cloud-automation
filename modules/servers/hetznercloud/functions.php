@@ -187,7 +187,8 @@ function hetznercloud_Options($params)
         'network_limit' => $limit('network_limit', 'Network Limit'),
         'floating_ip_limit' => $overrides['limits']['floating_ip_limit'] !== null
             ? (int) $overrides['limits']['floating_ip_limit']
-            : $provisionedIps,
+            // "both" provisions an IPv4 and an IPv6 per slot, so the allowance doubles with it.
+            : $provisionedIps * (strtolower(hetznercloud_Option($params, 'IP Protocol', 'configoption10', 'ipv4')) === 'both' ? 2 : 1),
     ];
 
     // Feature switches are edited in Addons > Hetzner Cloud, not in the 24
@@ -196,7 +197,22 @@ function hetznercloud_Options($params)
         $options['allow_' . $key] = (bool) $enabled;
     }
 
-    return $options;
+    // The admin endpoint elevates its own copy, but feature functions call this again; keep staff elevated there too.
+    return hetznercloud_StaffMode() ? hetznercloud_ElevateOptions($options) : $options;
+}
+
+/**
+ * Whether the current request is the admin panel endpoint. Pass true once to switch it on.
+ */
+function hetznercloud_StaffMode($enable = null)
+{
+    static $staff = false;
+
+    if ($enable !== null) {
+        $staff = (bool) $enable;
+    }
+
+    return $staff;
 }
 
 /**
@@ -475,25 +491,36 @@ function hetznercloud_DestroyResources($params)
                 'remove_from' => [['type' => 'server', 'server' => ['id' => (int) $serverId]]],
             ]);
         }
-        hetznercloud_Request($params, 'DELETE', "firewalls/{$firewall['id']}");
+        hetznercloud_DeleteOrNote($params, "firewalls/{$firewall['id']}", $errors);
     }
 
     // Private networks
     foreach (hetznercloud_Collection($params, 'networks', 'networks', ['label_selector' => $selector])['items'] as $network) {
-        hetznercloud_Request($params, 'DELETE', "networks/{$network['id']}");
+        hetznercloud_DeleteOrNote($params, "networks/{$network['id']}", $errors);
     }
 
     // Snapshots / custom images
     foreach (hetznercloud_Collection($params, 'images', 'images', ['label_selector' => $selector, 'type' => 'snapshot'])['items'] as $image) {
-        hetznercloud_Request($params, 'DELETE', "images/{$image['id']}");
+        hetznercloud_DeleteOrNote($params, "images/{$image['id']}", $errors);
     }
 
     // SSH keys
     foreach (hetznercloud_Collection($params, 'ssh_keys', 'ssh_keys', ['label_selector' => $selector])['items'] as $key) {
-        hetznercloud_Request($params, 'DELETE', "ssh_keys/{$key['id']}");
+        hetznercloud_DeleteOrNote($params, "ssh_keys/{$key['id']}", $errors);
     }
 
     return $errors;
+}
+
+/**
+ * DELETE a resource, appending a readable error to $errors on failure (404 counts as gone).
+ */
+function hetznercloud_DeleteOrNote($params, $path, array &$errors)
+{
+    $delete = hetznercloud_Request($params, 'DELETE', $path);
+    if (!$delete['success'] && $delete['code'] !== 404) {
+        $errors[] = $path . ': ' . $delete['message'];
+    }
 }
 
 /* =========================================================================
@@ -1246,7 +1273,11 @@ function hetznercloud_DeleteFloatingIp($params, $ipId)
         return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
     }
 
-    hetznercloud_Request($params, 'POST', "floating_ips/{$ipId}/actions/unassign");
+    // Hetzner rejects the delete with must_be_unassigned until the unassign action finishes.
+    $unassign = hetznercloud_Request($params, 'POST', "floating_ips/{$ipId}/actions/unassign", new stdClass());
+    if (!empty($unassign['data']['action']['id'])) {
+        hetznercloud_WaitAction($params, $unassign['data']['action']['id'], 30);
+    }
     $response = hetznercloud_Request($params, 'DELETE', "floating_ips/{$ipId}");
 
     if (!$response['success']) {
@@ -1331,8 +1362,7 @@ function hetznercloud_ListFirewalls($params)
                     'direction' => $rule['direction'],
                     'protocol' => $rule['protocol'],
                     'port' => $rule['port'] ?? '',
-                    'source_ips' => $rule['source_ips'] ?? [],
-                    'destination_ips' => $rule['destination_ips'] ?? [],
+                    'ips' => $rule['direction'] === 'in' ? ($rule['source_ips'] ?? []) : ($rule['destination_ips'] ?? []),
                     'description' => $rule['description'] ?? '',
                 ];
             }, (array) ($firewall['rules'] ?? [])),
@@ -1433,12 +1463,22 @@ function hetznercloud_SetFirewallRules($params, $firewallId, array $rules)
         }
 
         $ips = array_values(array_filter(array_map('trim', (array) ($rule['ips'] ?? $rule['source_ips'] ?? $rule['destination_ips'] ?? []))));
-        $ips = array_filter($ips, function ($cidr) {
-            return (bool) preg_match('#^[0-9a-f:.]+/\d{1,3}$#i', $cidr);
-        });
+        foreach ($ips as $i => $cidr) {
+            $parts = explode('/', $cidr, 2);
+            if (!filter_var($parts[0], FILTER_VALIDATE_IP)) {
+                return hetznercloud_Fail('Invalid IP address or CIDR: ' . $cidr);
+            }
+            if (!isset($parts[1])) {
+                // A bare address means that one host, never "anywhere".
+                $ips[$i] = $cidr . (strpos($cidr, ':') === false ? '/32' : '/128');
+            } elseif (!ctype_digit($parts[1])) {
+                return hetznercloud_Fail('Invalid IP address or CIDR: ' . $cidr);
+            }
+        }
 
+        // Only an empty field means "any address".
         if (!$ips) {
-            $ips = $direction === 'in' ? ['0.0.0.0/0', '::/0'] : ['0.0.0.0/0', '::/0'];
+            $ips = ['0.0.0.0/0', '::/0'];
         }
 
         if ($direction === 'in') {

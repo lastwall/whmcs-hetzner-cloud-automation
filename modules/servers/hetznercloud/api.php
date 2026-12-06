@@ -157,7 +157,7 @@ function hetznercloud_ApiTimeout()
  *
  * @return array{success:bool,code:int,data:array,message:string}
  */
-function hetznercloud_Request($params, $method, $path, $body = null, $query = [])
+function hetznercloud_Request($params, $method, $path, $body = null, $query = [], $retried = false)
 {
     $token = hetznercloud_Token($params);
 
@@ -221,6 +221,12 @@ function hetznercloud_Request($params, $method, $path, $body = null, $query = []
 
     hetznercloud_LogCall("{$method} {$path}", $body, $data + ['http_code' => $code]);
 
+    // Rate limited (3600 requests/hour per project): wait briefly and try once more.
+    if ($code === 429 && !$retried) {
+        sleep(3);
+        return hetznercloud_Request($params, $method, $path, $body, $query, true);
+    }
+
     if ($code >= 200 && $code < 300) {
         return ['success' => true, 'code' => $code, 'data' => $data, 'message' => ''];
     }
@@ -279,13 +285,25 @@ function hetznercloud_LogCall($action, $request, $response)
         return;
     }
 
+    // logModuleCall masks literal strings (not patterns), so collect the secret values themselves.
+    $secrets = [];
+    foreach ([$request, $response] as $part) {
+        if (is_array($part)) {
+            array_walk_recursive($part, function ($value, $key) use (&$secrets) {
+                if (in_array($key, ['root_password', 'password', 'wss_url'], true) && is_string($value) && $value !== '') {
+                    $secrets[] = $value;
+                }
+            });
+        }
+    }
+
     logModuleCall(
         'hetznercloud',
         $action,
         is_scalar($request) ? (string) $request : json_encode($request),
         is_scalar($response) ? (string) $response : json_encode($response),
         '',
-        ['/Bearer\s+\S+/i']
+        $secrets
     );
 }
 
@@ -317,6 +335,10 @@ function hetznercloud_Collection($params, $path, $key, $query = [])
         $page = $next;
     } while ($next && $page <= 40);
 
+    if ($next) {
+        hetznercloud_LogCall("GET {$path}", $query, 'Stopped after 40 pages (2000 items); the rest is not listed.');
+    }
+
     return ['success' => true, 'items' => $items, 'message' => ''];
 }
 
@@ -341,6 +363,11 @@ function hetznercloud_WaitAction($params, $actionId, $timeout = 60)
 {
     if (!$actionId) {
         return false;
+    }
+
+    // Without this a 30s max_execution_time kills a resize halfway, leaving the server powered off.
+    if (function_exists('set_time_limit')) {
+        @set_time_limit($timeout + 60);
     }
 
     $deadline = time() + $timeout;
@@ -446,7 +473,8 @@ function hetznercloud_ClearCache()
  */
 function hetznercloud_ServerTypes($params = [])
 {
-    return hetznercloud_Cached('server_types', 86400, function () use ($params) {
+    // v2: per-location net prices (old cache entries had a single gross price).
+    return hetznercloud_Cached('server_types_v2', 86400, function () use ($params) {
         $result = hetznercloud_Collection($params, 'server_types', 'server_types');
 
         if (!$result['success']) {
@@ -459,9 +487,14 @@ function hetznercloud_ServerTypes($params = [])
                 continue;
             }
 
+            // Net prices: WHMCS adds its own tax, and Hetzner's location prices differ.
             $price = 0.0;
+            $prices = [];
             foreach ((array) ($type['prices'] ?? []) as $entry) {
-                $monthly = (float) ($entry['price_monthly']['gross'] ?? 0);
+                $monthly = (float) ($entry['price_monthly']['net'] ?? 0);
+                if ($monthly) {
+                    $prices[(string) ($entry['location'] ?? '')] = $monthly;
+                }
                 if ($monthly && (!$price || $monthly < $price)) {
                     $price = $monthly;
                 }
@@ -477,6 +510,7 @@ function hetznercloud_ServerTypes($params = [])
                 'cpu_type' => $type['cpu_type'] ?? '',
                 'architecture' => $type['architecture'] ?? 'x86',
                 'price' => $price,
+                'prices' => $prices,
             ];
         }
 

@@ -140,13 +140,13 @@ function hetznercloud_ConfigOptions($params = [])
             'Type' => 'text',
             'Size' => '4',
             'Default' => '10',
-            'Description' => 'Maximum inbound rules per firewall.',
+            'Description' => 'Maximum inbound rules per firewall. 0 means no limit.',
         ],
         'Outbound Firewall Rules Limit' => [
             'Type' => 'text',
             'Size' => '4',
-            'Default' => '10',
-            'Description' => 'Maximum outbound rules per firewall.',
+            'Default' => '20',
+            'Description' => 'Maximum outbound rules per firewall. 0 means no limit.',
         ],
         'Private Network Limit' => [
             'Type' => 'text',
@@ -229,20 +229,24 @@ function hetznercloud_TerminateAccount($params)
 {
     $serverId = hetznercloud_ServerId($params);
 
-    if (!$serverId) {
-        return 'Error: Server ID is missing.';
+    // No server (failed provision, deleted by hand) still terminates and cleans up.
+    if ($serverId) {
+        $response = hetznercloud_Request($params, 'DELETE', "servers/{$serverId}");
+
+        if (!$response['success'] && $response['code'] !== 404) {
+            return 'Error: ' . $response['message'];
+        }
+
+        // Firewalls and networks stay "in use" until the server is really gone.
+        if (!empty($response['data']['action']['id'])) {
+            hetznercloud_WaitAction($params, $response['data']['action']['id'], 60);
+        }
     }
 
     $errors = [];
 
     if (hetznercloud_Setting('terminate_cleanup', 'on') === 'on') {
         $errors = hetznercloud_DestroyResources($params);
-    }
-
-    $response = hetznercloud_Request($params, 'DELETE', "servers/{$serverId}");
-
-    if (!$response['success'] && $response['code'] !== 404) {
-        return 'Error: ' . $response['message'];
     }
 
     hetznercloud_UntrackService($params['serviceid'] ?? 0);
@@ -326,11 +330,20 @@ function hetznercloud_ReconcileAddons($params, $options)
     }
 
     $current = hetznercloud_ListFloatingIps($params);
-    $have = $current['success'] ? count($current['data']) : 0;
+    if (!$current['success']) {
+        return;
+    }
     $want = max(0, (int) $options['floating_ips']);
 
-    if ($want > $have) {
-        $protocol = $options['floating_protocol'] === 'ipv6' ? 'ipv6' : 'ipv4';
+    // Count per protocol: with "both" each slot is one IPv4 plus one IPv6, as at provisioning.
+    $protocols = $options['floating_protocol'] === 'both'
+        ? ['ipv4', 'ipv6']
+        : [$options['floating_protocol'] === 'ipv6' ? 'ipv6' : 'ipv4'];
+
+    foreach ($protocols as $protocol) {
+        $have = count(array_filter($current['data'], function ($ip) use ($protocol) {
+            return ($ip['type'] ?? '') === $protocol;
+        }));
         for ($i = $have; $i < $want; $i++) {
             hetznercloud_CreateFloatingIp($params, $protocol);
         }
