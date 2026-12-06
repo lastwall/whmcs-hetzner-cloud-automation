@@ -82,6 +82,12 @@ function hetznercloud_config()
                 'Default' => '',
                 'Description' => 'Extra CSS for the client panel, loaded after the module stylesheet. Target <code>.hc</code> and its <code>--hc-*</code> variables.',
             ],
+            'price_sync' => [
+                'FriendlyName' => 'Price sync',
+                'Type' => 'yesno',
+                'Default' => 'on',
+                'Description' => 'Every day, re-price products made by the product generator from Hetzner\'s current prices, keeping their markup. Hand-made products are never touched.',
+            ],
             'auto_setup' => [
                 'FriendlyName' => 'Auto-create custom fields',
                 'Type' => 'yesno',
@@ -210,7 +216,7 @@ function hetznercloud_output($vars)
     echo '<p class="hc-muted">Provisioning module control centre. The settings above this page apply to every product.</p>';
 
     foreach ($notices as [$type, $message]) {
-        echo '<div class="hc-note hc-note--' . ($type === 'success' ? 'ok' : 'bad') . '" style="margin-top:10px">'
+        echo '<div class="hc-note' . (['success' => ' hc-note--ok', 'info' => ''][$type] ?? ' hc-note--bad') . '" style="margin-top:10px">'
             . hetznercloud_E($message) . '</div>';
     }
 
@@ -289,6 +295,14 @@ function hetznercloud_AddonActions($tab)
                 );
                 $notices[] = [$saved ? 'success' : 'error',
                     $saved ? 'Client area features saved.' : 'Could not save the feature settings.'];
+            }
+            break;
+
+        case 'sync_prices':
+            $sync = hetznercloud_SyncPrices(true);
+            $notices[] = ['success', "Checked {$sync['checked']} generated products, re-priced {$sync['changed']}."];
+            foreach ($sync['messages'] as $line) {
+                $notices[] = ['info', $line];
             }
             break;
 
@@ -411,7 +425,13 @@ function hetznercloud_AddonTabStatus($token)
         . 'Refresh after Hetzner adds new plans or images.</p>'
         . '<form method="post" action="' . hetznercloud_E(hetznercloud_AddonUrl('status', 'clear_cache')) . '">'
         . '<input type="hidden" name="token" value="' . hetznercloud_E($token) . '">'
-        . '<button class="hc-btn" type="submit">Refresh API cache</button></form></div>';
+        . '<button class="hc-btn" type="submit">Refresh API cache</button></form>'
+        . '<p class="hc-muted" style="margin-top:14px">Products made by <em>Create products</em> are re-priced from '
+        . 'Hetzner\'s current prices every day (keeping their markup) while <em>Price sync</em> is on in the addon settings. '
+        . 'Existing services keep their recurring amount; only new orders get the new price.</p>'
+        . '<form method="post" action="' . hetznercloud_E(hetznercloud_AddonUrl('status', 'sync_prices')) . '">'
+        . '<input type="hidden" name="token" value="' . hetznercloud_E($token) . '">'
+        . '<button class="hc-btn" type="submit">Sync prices now</button></form></div>';
 
     /* Languages -------------------------------------------------------- */
 

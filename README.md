@@ -170,6 +170,7 @@ Settings on the addon's own configuration screen:
 | Custom CSS | Extra CSS loaded after the module stylesheet in the client panel; target `.hc` and its `--hc-*` variables |
 | Auto-create custom fields | Create `serverID` / `ssh_key` automatically when a product needs them |
 | Clean up on termination | Delete floating IPs, volumes, snapshots, firewalls, networks and SSH keys with the server |
+| Price sync | Daily, re-price products made by the product generator from Hetzner's current prices, keeping their markup. Hand-made products are never touched. **Sync prices now** on the Status tab runs it on demand |
 | Status refresh | Client-side polling interval in seconds (0 disables) |
 | API timeout | Max seconds per Hetzner call, always capped below PHP's `max_execution_time` |
 
@@ -212,6 +213,11 @@ created with the module and server group selected, all module settings filled in
 `ssh_key` custom fields, a full configurable option group, and monthly pricing in every currency.
 
 Safe to press twice — a plan that already has a product for the same type and location is skipped.
+
+**Prices stay current.** Each generated product remembers its markup. While *Price sync* is on, the WHMCS daily
+cron re-prices it from Hetzner's latest price for its location, in every currency. Existing services keep
+their recurring amount; only new orders and upgrades use the new price. A plan Hetzner stops selling keeps
+its last price. Every price change is recorded in the module log.
 
 > **One product per plan means no plan picker.** A generated product fixes its server type, so the
 > configurable option group deliberately leaves *Server Type* out; otherwise a customer could switch
@@ -485,6 +491,7 @@ Branches follow the major version: `version-1`, `version-2`, `version-3`.
 - Terminate works without a server and deletes the server before its firewalls and networks; floating IP delete waits for the unassign
 - White label: a *Brand name* setting replaces "Hetzner" across the client panel and its error messages; generic default product group name
 - Product generator: fixed EUR amount on top of the % markup
+- Daily price sync for generated products (WHMCS cron), plus a *Sync prices now* button
 - Panel: addon settings for forced theme, footer, hidden technical details and custom CSS; toasts at the top centre; labelled power buttons on phones; clearer rebuild confirmation; created date is the service start date
 - Reads `server.location` (Hetzner is retiring `server.datacenter`), retries once on HTTP 429, keeps PHP alive through long resizes
 - GitHub Actions lint for PHP 7.4–8.3 and the panel script

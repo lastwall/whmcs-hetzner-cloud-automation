@@ -957,10 +957,14 @@ function hetznercloud_CreateProductFromType($typeName, array $choices)
         }
 
         $markup = (float) ($choices['markup'] ?? 0);
-        // Percent first, then the fixed amount (EUR, converted with the rest).
-        $monthly = round($type['price'] * (1 + ($markup / 100)) + max(0, (float) ($choices['markup_fixed'] ?? 0)), 2);
+        $fixed = max(0, (float) ($choices['markup_fixed'] ?? 0));
+        $setupFee = (float) ($choices['setupfee'] ?? 0);
+        $monthly = hetznercloud_SalePrice($type['price'], $markup, $fixed);
 
-        hetznercloud_SetProductPricing($pid, $monthly, (float) ($choices['setupfee'] ?? 0));
+        hetznercloud_SetProductPricing($pid, $monthly, $setupFee);
+
+        // Remember the pricing rule so the daily price sync can re-apply it when Hetzner changes prices.
+        hetznercloud_SetSetting('pricing_pid_' . $pid, ['markup' => $markup, 'fixed' => $fixed, 'setupfee' => $setupFee]);
 
         // Hand the sale price down so backups and floating IPs get real prices
         // instead of being free upgrades in the cart.
@@ -1005,4 +1009,100 @@ function hetznercloud_ModuleProducts()
     } catch (\Exception $e) {
         return [];
     }
+}
+
+/**
+ * Sale price in EUR: Hetzner net price, plus the percentage markup, plus a fixed amount.
+ */
+function hetznercloud_SalePrice($net, $markupPercent, $fixed = 0)
+{
+    return round((float) $net * (1 + ((float) $markupPercent / 100)) + (float) $fixed, 2);
+}
+
+/**
+ * Re-price every product made by the product generator from today's Hetzner prices,
+ * keeping the markup it was created with. Products made by hand are never touched.
+ *
+ * @param bool $force run even when the "Price sync" setting is off (the manual button)
+ *
+ * @return array{changed:int,checked:int,messages:string[]}
+ */
+function hetznercloud_SyncPrices($force = false)
+{
+    $report = ['changed' => 0, 'checked' => 0, 'messages' => []];
+
+    if (!$force && hetznercloud_Setting('price_sync', 'on') !== 'on') {
+        return $report;
+    }
+
+    try {
+        $rules = Capsule::table('mod_hetznercloud_settings')->where('setting', 'like', 'pricing\_pid\_%')->get();
+    } catch (\Exception $e) {
+        $report['messages'][] = 'Could not read the pricing rules: ' . $e->getMessage();
+        return $report;
+    }
+
+    if (!count($rules)) {
+        return $report;
+    }
+
+    // Expire the cached plan list so the sync sees today's prices (a failed fetch falls back to the old copy).
+    @touch(hetznercloud_CacheDir() . '/server_types_v2.json', 1);
+
+    $types = [];
+    foreach (hetznercloud_ServerTypes() as $type) {
+        $types[$type['name']] = $type;
+    }
+
+    if (!$types) {
+        $report['messages'][] = 'The Hetzner plan list is unavailable; prices were left alone.';
+        return $report;
+    }
+
+    $factors = hetznercloud_EurFactors();
+    $defaultCurrency = (int) Capsule::table('tblcurrencies')->where('default', 1)->value('id') ?: (int) key($factors);
+
+    foreach ($rules as $row) {
+        $pid = (int) substr($row->setting, strlen('pricing_pid_'));
+        $rule = json_decode((string) $row->value, true);
+        $product = Capsule::table('tblproducts')->where('id', $pid)->first(['name', 'configoption2', 'configoption3', 'retired']);
+
+        if (!$product || !is_array($rule)) {
+            Capsule::table('mod_hetznercloud_settings')->where('setting', $row->setting)->delete();
+            continue;
+        }
+        if (!empty($product->retired)) {
+            continue;
+        }
+
+        $report['checked']++;
+        $typeName = explode('|', (string) $product->configoption2)[0];
+        $location = explode('|', (string) $product->configoption3)[0];
+        $net = $types[$typeName]['prices'][$location] ?? null;
+
+        if ($net === null) {
+            $report['messages'][] = "{$product->name}: {$typeName} is no longer offered in {$location} - price kept.";
+            continue;
+        }
+
+        $monthly = hetznercloud_SalePrice($net, $rule['markup'] ?? 0, $rule['fixed'] ?? 0);
+        $current = (float) Capsule::table('tblpricing')
+            ->where('type', 'product')->where('relid', $pid)->where('currency', $defaultCurrency)
+            ->value('monthly');
+        $expected = round($monthly * ($factors[$defaultCurrency] ?? 1), 2);
+
+        if (abs($current - $expected) < 0.005) {
+            continue;
+        }
+
+        hetznercloud_SetProductPricing($pid, $monthly, (float) ($rule['setupfee'] ?? 0));
+        $report['changed']++;
+        $report['messages'][] = "{$product->name}: " . number_format($current, 2) . ' -> ' . number_format($expected, 2);
+    }
+
+    if ($report['changed']) {
+        hetznercloud_LogCall('SyncPrices', '', $report);
+    }
+
+    return $report;
 }
