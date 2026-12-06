@@ -35,6 +35,7 @@ from an API token — including generating one WHMCS product per Hetzner plan, p
 
 ## 📑 Contents
 
+- [What's new in 3.1](#-whats-new-in-31)
 - [What's new in 3.0](#-whats-new-in-30)
 - [Features](#-features)
 - [Quick start](#-quick-start)
@@ -42,12 +43,28 @@ from an API token — including generating one WHMCS product per Hetzner plan, p
 - [Turning features on and off](#-turning-features-on-and-off)
 - [Selling add-ons](#-selling-add-ons)
 - [The metrics dashboard](#-the-metrics-dashboard)
+- [Upgrading from 3.0](#-upgrading-from-30)
 - [Upgrading from 2.x](#-upgrading-from-2x)
 - [Requirements](#-requirements)
 - [Security](#-security)
 - [Troubleshooting](#-troubleshooting)
 - [Contributing](#-contributing)
 - [Licence](#-licence)
+
+---
+
+## ✨ What's new in 3.1
+
+| Area | Change |
+|------|--------|
+| **Security** | Rebuild only accepts public images and ISO mount only public ISOs, so one customer can no longer rebuild from another's snapshot. Passwords are masked in the module log, firewall IPs are validated, suspended services are read-only |
+| **White label** | A *Brand name* setting replaces "Hetzner" in every client-facing text and error, in all languages; optional footer; *Hide technical details* |
+| **Look and feel** | Forced light or dark theme, custom CSS, notifications at the top centre, labelled power buttons on phones |
+| **Pricing** | Net prices per location, real currency conversion, % markup plus a fixed amount, daily **price sync** for generated products, and a Location picker that only offers locations where the plan is sold |
+| **Reliability** | Safer termination and cleanup, floating IP delete waits for the unassign, retry on rate limits, long resizes no longer time out, reads Hetzner's new `server.location` |
+| **CI** | GitHub Actions lint on PHP 7.4 – 8.3 |
+
+The full list is in [Version history](#-version-history).
 
 ---
 
@@ -340,6 +357,18 @@ The Graphs tab is a real monitoring dashboard rather than one chart with a toggl
 Colours are a two-slot categorical palette validated for colourblind separation against this module's
 own light and dark surfaces (worst adjacent pair ΔE 24.7 light / 26.8 dark under simulated
 protanopia). Dark mode uses its own steps of the same hues rather than an automatic flip.
+
+---
+
+## ⬆️ Upgrading from 3.0
+
+1. **Replace** both module folders (`modules/servers/hetznercloud` and `modules/addons/hetznercloud`). No database changes.
+2. **Review the new addon settings**: Brand name, Panel theme, Show module footer, Hide technical details,
+   Custom CSS and Price sync.
+3. **Products generated with 3.0** are not price-synced: the sync only knows the markup of products created
+   from 3.1 on. Press **Run setup** on them to fit their Location picker to the plan.
+4. The *Auto setup* choices in **Create products** were mislabelled in 3.0. Check the *Auto Setup* of any
+   product generated with 3.0 under **Products/Services → Other**.
 
 ---
 

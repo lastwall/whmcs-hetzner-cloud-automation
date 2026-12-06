@@ -186,7 +186,7 @@ function hetznercloud_Request($params, $method, $path, $body = null, $query = []
             'Authorization: Bearer ' . $token,
             'Content-Type: application/json',
             'Accept: application/json',
-            'User-Agent: WHMCS-HetznerCloud/' . (defined('HETZNERCLOUD_VERSION') ? HETZNERCLOUD_VERSION : '3.0.0'),
+            'User-Agent: WHMCS-HetznerCloud/' . (defined('HETZNERCLOUD_VERSION') ? HETZNERCLOUD_VERSION : '3.1.0'),
         ],
         CURLOPT_TIMEOUT => hetznercloud_ApiTimeout(),
         CURLOPT_CONNECTTIMEOUT => 10,
