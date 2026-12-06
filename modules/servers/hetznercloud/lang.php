@@ -96,10 +96,21 @@ function hetznercloud_LoadLang($params = [])
         }
     }
 
-    $loaded = $strings;
+    $loaded = hetznercloud_Brand($strings);
     $loadedFor = $language;
 
     return $loaded;
+}
+
+/**
+ * White label: swap the provider name (Latin, Arabic and Farsi spellings) for the
+ * "Brand name" addon setting. Works on a string or an array of strings.
+ */
+function hetznercloud_Brand($text)
+{
+    $brand = function_exists('hetznercloud_Setting') ? trim((string) hetznercloud_Setting('brand_name', '')) : '';
+
+    return $brand === '' ? $text : str_replace(['Hetzner', 'هيتزنر', 'هتزنر'], $brand, $text);
 }
 
 /**

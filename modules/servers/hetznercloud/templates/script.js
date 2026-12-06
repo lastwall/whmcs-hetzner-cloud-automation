@@ -462,7 +462,7 @@
     function formatLocation(data) {
         var place = [data.location, data.country].filter(Boolean).map(esc).join(', ');
 
-        if (data.datacenter) {
+        if (data.datacenter && !CFG.hideDetails) {
             place += (place ? ' ' : '') + '(' + esc(data.datacenter) + ')';
         }
 

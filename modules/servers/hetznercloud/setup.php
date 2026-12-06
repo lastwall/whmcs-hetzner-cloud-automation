@@ -762,7 +762,7 @@ function hetznercloud_UniqueSlug($table, $base)
  */
 function hetznercloud_EnsureProductGroup($name)
 {
-    $name = trim($name) !== '' ? trim($name) : 'Hetzner Cloud VPS';
+    $name = trim($name) !== '' ? trim($name) : 'Cloud VPS';
 
     $gid = (int) Capsule::table('tblproductgroups')->where('name', $name)->value('id');
 
@@ -866,7 +866,7 @@ function hetznercloud_ProductConfigOptions($type, array $choices)
  * left alone, so "create all" can be pressed twice without making duplicates.
  *
  * @param string $typeName e.g. "cx22"
- * @param array  $choices  group / gid / location / image / markup / prefix / autosetup / setupfee
+ * @param array  $choices  group / gid / location / image / markup / markup_fixed / prefix / autosetup / setupfee
  *
  * @return array{success:bool,message:string,pid:int}
  */
@@ -957,7 +957,8 @@ function hetznercloud_CreateProductFromType($typeName, array $choices)
         }
 
         $markup = (float) ($choices['markup'] ?? 0);
-        $monthly = round($type['price'] * (1 + ($markup / 100)), 2);
+        // Percent first, then the fixed amount (EUR, converted with the rest).
+        $monthly = round($type['price'] * (1 + ($markup / 100)) + max(0, (float) ($choices['markup_fixed'] ?? 0)), 2);
 
         hetznercloud_SetProductPricing($pid, $monthly, (float) ($choices['setupfee'] ?? 0));
 

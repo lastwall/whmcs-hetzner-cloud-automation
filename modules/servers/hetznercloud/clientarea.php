@@ -134,7 +134,7 @@ function hetznercloud_ClientAreaOutput($params)
             'vars' => [
                 'hcPanel' => '<div style="padding:14px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;'
                     . 'border-radius:10px;font:14px system-ui,sans-serif">'
-                    . 'The Hetzner Cloud panel could not be loaded. Please try again in a moment or contact support.'
+                    . 'The server control panel could not be loaded. Please try again in a moment or contact support.'
                     . '</div>',
             ],
         ];
@@ -184,7 +184,8 @@ function hetznercloud_HandleAjax($params, $action)
 
     hetznercloud_Json([
         'success' => (bool) $result['success'],
-        'message' => (string) $result['message'],
+        // Raw API errors mention the provider; clients see the brand instead.
+        'message' => hetznercloud_Brand((string) $result['message']),
         'data' => $result['data'] ?? null,
     ]);
 }

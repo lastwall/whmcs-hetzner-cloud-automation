@@ -71,7 +71,7 @@ function hetznercloud_PanelHtml(array $cfg)
     $version = hetznercloud_E($cfg['version']);
 
     if ($json === false) {
-        return '<div class="hc-note hc-note--bad">Hetzner Cloud: the panel configuration could not be encoded '
+        return '<div class="hc-note hc-note--bad">The panel configuration could not be encoded '
             . '(' . hetznercloud_E(json_last_error_msg()) . ').</div>';
     }
 

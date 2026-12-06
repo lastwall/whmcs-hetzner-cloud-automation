@@ -49,6 +49,13 @@ function hetznercloud_config()
                 'Default' => '#d50c2d',
                 'Description' => 'Hex colour for buttons and highlights in the client panel.',
             ],
+            'brand_name' => [
+                'FriendlyName' => 'Brand name',
+                'Type' => 'text',
+                'Size' => '20',
+                'Default' => '',
+                'Description' => 'White label: replaces "Hetzner" in every panel text (all languages). Leave empty to keep it.',
+            ],
             'theme' => [
                 'FriendlyName' => 'Panel theme',
                 'Type' => 'dropdown',
@@ -297,6 +304,7 @@ function hetznercloud_AddonActions($tab)
                 'location' => $_POST['location'] ?? '',
                 'image' => $_POST['image'] ?? '',
                 'markup' => (float) ($_POST['markup'] ?? 0),
+                'markup_fixed' => max(0, (float) ($_POST['markup_fixed'] ?? 0)),
                 'setupfee' => (float) ($_POST['setupfee'] ?? 0),
                 'prefix' => trim($_POST['prefix'] ?? '') ?: 'vps',
                 'autosetup' => in_array($_POST['autosetup'] ?? '', ['payment', 'order', 'on', ''], true) ? ($_POST['autosetup'] ?? 'payment') : 'payment',
@@ -640,7 +648,7 @@ function hetznercloud_AddonTabCreate($token)
     echo '</select></div>';
 
     echo '<div class="hc-field"><label>New group name</label>'
-        . '<input type="text" class="hc-input" name="group_name" value="Hetzner Cloud VPS"></div>';
+        . '<input type="text" class="hc-input" name="group_name" value="Cloud VPS"></div>';
 
     echo '<div class="hc-field"><label>Location</label><select class="hc-select" name="location">';
     foreach ($locationPairs as $value => $label) {
@@ -657,6 +665,8 @@ function hetznercloud_AddonTabCreate($token)
 
     echo '<div class="hc-field"><label>Markup %</label>'
         . '<input type="number" class="hc-input" style="width:100px" name="markup" value="30" min="0" max="1000" step="1"></div>';
+    echo '<div class="hc-field"><label>+ Fixed (EUR)</label>'
+        . '<input type="number" class="hc-input" style="width:100px" name="markup_fixed" value="0" min="0" step="0.01"></div>';
     echo '<div class="hc-field"><label>Setup fee</label>'
         . '<input type="number" class="hc-input" style="width:100px" name="setupfee" value="0" min="0" step="0.01"></div>';
     echo '<div class="hc-field"><label>Hostname prefix</label>'
@@ -705,13 +715,15 @@ function hetznercloud_AddonTabCreate($token)
         var all=document.getElementById("hc-all");
         var picks=[].slice.call(document.querySelectorAll(".hc-pick"));
         var markup=document.querySelector("input[name=markup]");
+        var fixed=document.querySelector("input[name=markup_fixed]");
         function paint(){
             var m=1+((parseFloat(markup.value)||0)/100);
             [].slice.call(document.querySelectorAll(".hc-price")).forEach(function(cell){
-                cell.textContent=(parseFloat(cell.dataset.base)*m).toFixed(2);
+                cell.textContent=(parseFloat(cell.dataset.base)*m+(parseFloat(fixed&&fixed.value)||0)).toFixed(2);
             });
         }
         if(all){all.addEventListener("change",function(){picks.forEach(function(p){p.checked=all.checked;});});}
+        if(fixed){fixed.addEventListener("input",paint);}
         if(markup){markup.addEventListener("input",paint);paint();}
     })();</script>';
 }

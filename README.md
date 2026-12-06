@@ -163,6 +163,7 @@ Settings on the addon's own configuration screen:
 |---------|---------|
 | Default panel language | Used when the client has no language of their own |
 | Accent colour | Hex colour for buttons and highlights in the panel |
+| Brand name | White label: replaces "Hetzner" in every client-facing text and error, in all languages. Empty keeps it |
 | Panel theme | `auto` follows the visitor's system and shows a light/dark switch; `light` or `dark` forces that theme and hides the switch |
 | Show module footer | Show or hide the version + GitHub footer under the panel |
 | Hide technical details | Hide plan name, server ID and created date from clients (staff still see them) |
@@ -200,7 +201,8 @@ skipped. Choose:
 |---------|--------|
 | Product group | An existing WHMCS group, or *create new* using the name beside it |
 | Location / OS image | Written into the new product's module settings |
-| Markup % | Sale price = Hetzner net price at the chosen location × (1 + markup), converted with your WHMCS EUR exchange rate. The **Your price** column previews from the cheapest location |
+| Markup % | Sale price = Hetzner net price at the chosen location × (1 + markup) + fixed amount, converted with your WHMCS EUR exchange rate. The **Your price** column previews from the cheapest location |
+| + Fixed (EUR) | A flat amount added after the percentage, e.g. 30 % + 1.50 EUR |
 | Setup fee, hostname prefix, auto setup | Applied to every product created in this run |
 
 ![Product generator](docs/screenshots/addon-create.png)
@@ -481,6 +483,8 @@ Branches follow the major version: `version-1`, `version-2`, `version-3`.
 - Security: rebuild and ISO mount restricted to public images (a client could rebuild from another customer's snapshot); passwords masked in the module log; firewall IPs validated (a bare IP no longer opens a rule to everyone); suspended services can no longer change anything from the client area
 - Product generator: net prices per location, real EUR conversion, swapped *Auto setup* labels fixed, Enter key creates the ticked plans, duplicate check by plan + location, honest descriptions
 - Terminate works without a server and deletes the server before its firewalls and networks; floating IP delete waits for the unassign
+- White label: a *Brand name* setting replaces "Hetzner" across the client panel and its error messages; generic default product group name
+- Product generator: fixed EUR amount on top of the % markup
 - Panel: addon settings for forced theme, footer, hidden technical details and custom CSS; toasts at the top centre; labelled power buttons on phones; clearer rebuild confirmation; created date is the service start date
 - Reads `server.location` (Hetzner is retiring `server.datacenter`), retries once on HTTP 429, keeps PHP alive through long resizes
 - GitHub Actions lint for PHP 7.4–8.3 and the panel script
