@@ -147,6 +147,75 @@ function hetznercloud_ApiTimeout()
 }
 
 /**
+ * Perform one HTTP exchange. The only place that touches cURL, so tests can
+ * replace it by setting $GLOBALS['HETZNERCLOUD_TRANSPORT'] to a callable with
+ * the same signature.
+ *
+ * @return array{raw:string,code:int,error:string,headers:array<string,string>}
+ */
+function hetznercloud_Send($method, $url, $token, $body = null)
+{
+    if (!empty($GLOBALS['HETZNERCLOUD_TRANSPORT']) && is_callable($GLOBALS['HETZNERCLOUD_TRANSPORT'])) {
+        return call_user_func($GLOBALS['HETZNERCLOUD_TRANSPORT'], $method, $url, $token, $body);
+    }
+
+    $headers = [];
+    $ch = curl_init();
+    curl_setopt_array($ch, [
+        CURLOPT_URL => $url,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CUSTOMREQUEST => $method,
+        CURLOPT_HTTPHEADER => [
+            'Authorization: Bearer ' . $token,
+            'Content-Type: application/json',
+            'Accept: application/json',
+            'User-Agent: WHMCS-HetznerCloud/' . (defined('HETZNERCLOUD_VERSION') ? HETZNERCLOUD_VERSION : '3.1.0'),
+        ],
+        CURLOPT_TIMEOUT => hetznercloud_ApiTimeout(),
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_NOSIGNAL => true,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_HEADERFUNCTION => function ($handle, $line) use (&$headers) {
+            $parts = explode(':', $line, 2);
+            if (count($parts) === 2) {
+                $headers[strtolower(trim($parts[0]))] = trim($parts[1]);
+            }
+            return strlen($line);
+        },
+    ]);
+
+    if ($body !== null && in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
+    }
+
+    $raw = curl_exec($ch);
+    $result = [
+        'raw' => is_string($raw) ? $raw : '',
+        'code' => (int) curl_getinfo($ch, CURLINFO_HTTP_CODE),
+        'error' => curl_error($ch),
+        'headers' => $headers,
+    ];
+    curl_close($ch);
+
+    return $result;
+}
+
+/**
+ * Sleep between polls and retries. Tests override it through
+ * $GLOBALS['HETZNERCLOUD_SLEEP'] so they never actually wait.
+ */
+function hetznercloud_Sleep($seconds)
+{
+    if (!empty($GLOBALS['HETZNERCLOUD_SLEEP']) && is_callable($GLOBALS['HETZNERCLOUD_SLEEP'])) {
+        call_user_func($GLOBALS['HETZNERCLOUD_SLEEP'], $seconds);
+        return;
+    }
+
+    sleep((int) ceil($seconds));
+}
+
+/**
  * Perform a request against the Hetzner Cloud API.
  *
  * @param array  $params WHMCS module params (used for the token)
@@ -177,32 +246,10 @@ function hetznercloud_Request($params, $method, $path, $body = null, $query = []
         $url .= (strpos($url, '?') === false ? '?' : '&') . http_build_query($query);
     }
 
-    $ch = curl_init();
-    curl_setopt_array($ch, [
-        CURLOPT_URL => $url,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CUSTOMREQUEST => $method,
-        CURLOPT_HTTPHEADER => [
-            'Authorization: Bearer ' . $token,
-            'Content-Type: application/json',
-            'Accept: application/json',
-            'User-Agent: WHMCS-HetznerCloud/' . (defined('HETZNERCLOUD_VERSION') ? HETZNERCLOUD_VERSION : '3.1.0'),
-        ],
-        CURLOPT_TIMEOUT => hetznercloud_ApiTimeout(),
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_NOSIGNAL => true,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-    ]);
-
-    if ($body !== null && in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
-    }
-
-    $raw = curl_exec($ch);
-    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlError = curl_error($ch);
-    curl_close($ch);
+    $sent = hetznercloud_Send($method, $url, $token, $body);
+    $raw = $sent['raw'];
+    $code = $sent['code'];
+    $curlError = $sent['error'];
 
     if ($curlError) {
         hetznercloud_LogCall("{$method} {$path}", $body, ['curl_error' => $curlError]);
@@ -388,7 +435,7 @@ function hetznercloud_WaitAction($params, $actionId, $timeout = 60)
             return false;
         }
 
-        sleep(2);
+        hetznercloud_Sleep(2);
     }
 
     return false;
