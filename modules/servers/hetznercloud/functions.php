@@ -454,73 +454,142 @@ function hetznercloud_ImportOrderSshKey($params)
 }
 
 /**
- * Delete everything this service owns at Hetzner.
+ * Resource types a service can own at Hetzner, with the extra query needed to
+ * list them and the label selector support they all share.
+ *
+ * @return array<string,array{path:string,key:string,query:array}>
  */
-function hetznercloud_DestroyResources($params)
+function hetznercloud_OwnedResourceTypes()
 {
-    $serviceId = (int) ($params['serviceid'] ?? 0);
-    $selector = hetznercloud_LabelSelector($serviceId);
-    $serverId = hetznercloud_ServerId($params);
-    $errors = [];
-
-    // Floating IPs
-    foreach (hetznercloud_Collection($params, 'floating_ips', 'floating_ips', ['label_selector' => $selector])['items'] as $ip) {
-        hetznercloud_Request($params, 'POST', "floating_ips/{$ip['id']}/actions/unassign");
-        $delete = hetznercloud_Request($params, 'DELETE', "floating_ips/{$ip['id']}");
-        if (!$delete['success']) {
-            $errors[] = 'floating ip ' . $ip['id'] . ': ' . $delete['message'];
-        }
-    }
-
-    // Volumes
-    foreach (hetznercloud_Collection($params, 'volumes', 'volumes', ['label_selector' => $selector])['items'] as $volume) {
-        $detach = hetznercloud_Request($params, 'POST', "volumes/{$volume['id']}/actions/detach");
-        if (!empty($detach['data']['action']['id'])) {
-            hetznercloud_WaitAction($params, $detach['data']['action']['id'], 60);
-        }
-        $delete = hetznercloud_Request($params, 'DELETE', "volumes/{$volume['id']}");
-        if (!$delete['success']) {
-            $errors[] = 'volume ' . $volume['id'] . ': ' . $delete['message'];
-        }
-    }
-
-    // Firewalls
-    foreach (hetznercloud_Collection($params, 'firewalls', 'firewalls', ['label_selector' => $selector])['items'] as $firewall) {
-        if ($serverId) {
-            hetznercloud_Request($params, 'POST', "firewalls/{$firewall['id']}/actions/remove_from_resources", [
-                'remove_from' => [['type' => 'server', 'server' => ['id' => (int) $serverId]]],
-            ]);
-        }
-        hetznercloud_DeleteOrNote($params, "firewalls/{$firewall['id']}", $errors);
-    }
-
-    // Private networks
-    foreach (hetznercloud_Collection($params, 'networks', 'networks', ['label_selector' => $selector])['items'] as $network) {
-        hetznercloud_DeleteOrNote($params, "networks/{$network['id']}", $errors);
-    }
-
-    // Snapshots / custom images
-    foreach (hetznercloud_Collection($params, 'images', 'images', ['label_selector' => $selector, 'type' => 'snapshot'])['items'] as $image) {
-        hetznercloud_DeleteOrNote($params, "images/{$image['id']}", $errors);
-    }
-
-    // SSH keys
-    foreach (hetznercloud_Collection($params, 'ssh_keys', 'ssh_keys', ['label_selector' => $selector])['items'] as $key) {
-        hetznercloud_DeleteOrNote($params, "ssh_keys/{$key['id']}", $errors);
-    }
-
-    return $errors;
+    return [
+        'floating ip' => ['path' => 'floating_ips', 'key' => 'floating_ips', 'query' => []],
+        'volume' => ['path' => 'volumes', 'key' => 'volumes', 'query' => []],
+        'firewall' => ['path' => 'firewalls', 'key' => 'firewalls', 'query' => []],
+        'network' => ['path' => 'networks', 'key' => 'networks', 'query' => []],
+        'snapshot' => ['path' => 'images', 'key' => 'images', 'query' => ['type' => 'snapshot']],
+        'ssh key' => ['path' => 'ssh_keys', 'key' => 'ssh_keys', 'query' => []],
+    ];
 }
 
 /**
- * DELETE a resource, appending a readable error to $errors on failure (404 counts as gone).
+ * Wait for the action in a Hetzner response, if it returned one.
  */
-function hetznercloud_DeleteOrNote($params, $path, array &$errors)
+function hetznercloud_WaitResponse($params, array $response, $timeout = 60)
 {
-    $delete = hetznercloud_Request($params, 'DELETE', $path);
-    if (!$delete['success'] && $delete['code'] !== 404) {
-        $errors[] = $path . ': ' . $delete['message'];
+    $actionId = $response['data']['action']['id'] ?? null;
+
+    return !$actionId || hetznercloud_WaitAction($params, $actionId, $timeout);
+}
+
+/**
+ * Delete one owned resource, detaching it first when Hetzner requires that.
+ *
+ * @return string|null error message, null on success (404 counts as success)
+ */
+function hetznercloud_DeleteOwned($params, $label, $id, $serverId)
+{
+    switch ($label) {
+        case 'floating ip':
+            // Hetzner rejects the delete with must_be_unassigned until the unassign action finishes.
+            $unassign = hetznercloud_Request($params, 'POST', "floating_ips/{$id}/actions/unassign", new stdClass());
+            if ($unassign['success'] && !hetznercloud_WaitResponse($params, $unassign, 30)) {
+                return 'unassign did not finish in time';
+            }
+            break;
+
+        case 'volume':
+            // A volume must be detached (and the action finished) before deletion.
+            $detach = hetznercloud_Request($params, 'POST', "volumes/{$id}/actions/detach");
+            if ($detach['success'] && !hetznercloud_WaitResponse($params, $detach)) {
+                return 'detach did not finish in time';
+            }
+            break;
+
+        case 'firewall':
+            if ($serverId) {
+                $remove = hetznercloud_Request($params, 'POST', "firewalls/{$id}/actions/remove_from_resources", [
+                    'remove_from' => [['type' => 'server', 'server' => ['id' => (int) $serverId]]],
+                ]);
+                if ($remove['success'] && !hetznercloud_WaitResponse($params, $remove)) {
+                    return 'removal from server did not finish in time';
+                }
+            }
+            break;
+
+        case 'network':
+            if ($serverId) {
+                $detach = hetznercloud_Request($params, 'POST', "servers/{$serverId}/actions/detach_from_network", [
+                    'network' => (int) $id,
+                ]);
+                if ($detach['success'] && !hetznercloud_WaitResponse($params, $detach)) {
+                    return 'detach did not finish in time';
+                }
+            }
+            break;
     }
+
+    $paths = hetznercloud_OwnedResourceTypes();
+    $delete = hetznercloud_Request($params, 'DELETE', $paths[$label]['path'] . "/{$id}");
+
+    return ($delete['success'] || $delete['code'] === 404) ? null : $delete['message'];
+}
+
+/**
+ * Resources still labelled as belonging to the service.
+ *
+ * @return string[] one "type id" entry per leftover, or a single entry
+ *                  describing a listing failure (we cannot prove none remain)
+ */
+function hetznercloud_RemainingResources($params)
+{
+    $selector = hetznercloud_LabelSelector($params['serviceid'] ?? 0);
+    $remaining = [];
+
+    foreach (hetznercloud_OwnedResourceTypes() as $label => $type) {
+        $list = hetznercloud_Collection($params, $type['path'], $type['key'], ['label_selector' => $selector] + $type['query']);
+
+        if (!$list['success']) {
+            $remaining[] = "{$label} listing failed: " . $list['message'];
+            continue;
+        }
+
+        foreach ($list['items'] as $item) {
+            $remaining[] = "{$label} {$item['id']}";
+        }
+    }
+
+    return $remaining;
+}
+
+/**
+ * Delete everything this service owns at Hetzner except the server itself.
+ *
+ * @return string[] errors; empty when every delete succeeded
+ */
+function hetznercloud_DestroyResources($params)
+{
+    $selector = hetznercloud_LabelSelector($params['serviceid'] ?? 0);
+    $serverId = hetznercloud_ServerId($params);
+    $errors = [];
+
+    foreach (hetznercloud_OwnedResourceTypes() as $label => $type) {
+        $list = hetznercloud_Collection($params, $type['path'], $type['key'], ['label_selector' => $selector] + $type['query']);
+
+        if (!$list['success']) {
+            $errors[] = "{$label} listing: " . $list['message'];
+            continue;
+        }
+
+        foreach ($list['items'] as $item) {
+            $error = hetznercloud_DeleteOwned($params, $label, $item['id'], $serverId);
+
+            if ($error !== null) {
+                $errors[] = "{$label} {$item['id']}: {$error}";
+            }
+        }
+    }
+
+    return $errors;
 }
 
 /* =========================================================================
