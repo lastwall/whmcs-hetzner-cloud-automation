@@ -229,7 +229,24 @@ function hetznercloud_TerminateAccount($params)
 {
     $serverId = hetznercloud_ServerId($params);
 
-    // No server (failed provision, deleted by hand) still terminates and cleans up.
+    // Billable extras are removed first and the server last. If anything is
+    // left over we stop and report it: WHMCS then keeps the service so the
+    // admin sees the failure, instead of the extras being orphaned and billed.
+    if (hetznercloud_Setting('terminate_cleanup', 'on') === 'on') {
+        $errors = hetznercloud_DestroyResources($params);
+        $remaining = hetznercloud_RemainingResources($params);
+
+        if ($errors || $remaining) {
+            hetznercloud_LogCall('TerminateAccount/Cleanup', $params['serviceid'] ?? 0, [
+                'errors' => $errors,
+                'remaining' => $remaining,
+            ]);
+
+            return 'Error: cleanup incomplete, server kept. ' . implode('; ', array_merge($errors, $remaining));
+        }
+    }
+
+    // No server (failed provision, deleted by hand) still terminates.
     if ($serverId) {
         $response = hetznercloud_Request($params, 'DELETE', "servers/{$serverId}");
 
@@ -237,16 +254,9 @@ function hetznercloud_TerminateAccount($params)
             return 'Error: ' . $response['message'];
         }
 
-        // Firewalls and networks stay "in use" until the server is really gone.
         if (!empty($response['data']['action']['id'])) {
             hetznercloud_WaitAction($params, $response['data']['action']['id'], 60);
         }
-    }
-
-    $errors = [];
-
-    if (hetznercloud_Setting('terminate_cleanup', 'on') === 'on') {
-        $errors = hetznercloud_DestroyResources($params);
     }
 
     hetznercloud_UntrackService($params['serviceid'] ?? 0);
@@ -261,10 +271,6 @@ function hetznercloud_TerminateAccount($params)
         } catch (\Exception $e) {
             // non fatal
         }
-    }
-
-    if ($errors) {
-        hetznercloud_LogCall('TerminateAccount/Cleanup', $params['serviceid'] ?? 0, $errors);
     }
 
     return 'success';

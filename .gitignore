@@ -4,3 +4,10 @@ modules/servers/hetznercloud/cache/
 # Build artefacts
 modules.zip
 *.zip
+
+# Local secrets, WHMCS install and dev tooling
+.env
+whmcs/
+vendor/
+.cache/
+.phpunit.cache/
