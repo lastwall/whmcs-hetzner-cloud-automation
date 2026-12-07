@@ -1,10 +1,13 @@
 {
-    "name": "davodm/whmcs-hetzner-cloud",
+    "name": "lastwall/whmcs-hetzner-cloud-automation",
+    "description": "WHMCS provisioning module for Hetzner Cloud",
     "type": "project",
+    "license": "MIT",
+    "homepage": "https://github.com/lastwall/whmcs-hetzner-cloud-automation",
     "authors": [
         {
-            "name": "davodm",
-            "email": "irdavidnet@gmail.com"
+            "name": "LastWall",
+            "homepage": "https://github.com/lastwall"
         }
     ],
     "minimum-stability": "stable",
