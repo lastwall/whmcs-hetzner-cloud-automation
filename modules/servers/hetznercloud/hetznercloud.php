@@ -243,10 +243,17 @@ function hetznercloud_TerminateAccount($params)
         }
     }
 
-    $errors = [];
-
     if (hetznercloud_Setting('terminate_cleanup', 'on') === 'on') {
         $errors = hetznercloud_DestroyResources($params);
+
+        // Leftover floating IPs, volumes etc. keep billing. Keep the service so
+        // the admin sees the error; a retry finds the server gone (404) and
+        // resumes the cleanup.
+        if ($errors) {
+            hetznercloud_LogCall('TerminateAccount/Cleanup', $params['serviceid'] ?? 0, $errors);
+
+            return 'Error: server deleted but cleanup incomplete: ' . implode('; ', $errors);
+        }
     }
 
     hetznercloud_UntrackService($params['serviceid'] ?? 0);
@@ -261,10 +268,6 @@ function hetznercloud_TerminateAccount($params)
         } catch (\Exception $e) {
             // non fatal
         }
-    }
-
-    if ($errors) {
-        hetznercloud_LogCall('TerminateAccount/Cleanup', $params['serviceid'] ?? 0, $errors);
     }
 
     return 'success';

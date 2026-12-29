@@ -463,9 +463,23 @@ function hetznercloud_DestroyResources($params)
     $serverId = hetznercloud_ServerId($params);
     $errors = [];
 
+    // A failed listing must not look like "nothing to delete".
+    $list = function ($path, $query = []) use ($params, $selector, &$errors) {
+        $result = hetznercloud_Collection($params, $path, $path, ['label_selector' => $selector] + $query);
+        if (!$result['success']) {
+            $errors[] = "list {$path}: " . $result['message'];
+        }
+
+        return $result['items'];
+    };
+
     // Floating IPs
-    foreach (hetznercloud_Collection($params, 'floating_ips', 'floating_ips', ['label_selector' => $selector])['items'] as $ip) {
-        hetznercloud_Request($params, 'POST', "floating_ips/{$ip['id']}/actions/unassign");
+    foreach ($list('floating_ips') as $ip) {
+        // DELETE fails with must_be_unassigned until the unassign action has finished.
+        $unassign = hetznercloud_Request($params, 'POST', "floating_ips/{$ip['id']}/actions/unassign", new stdClass());
+        if (!empty($unassign['data']['action']['id'])) {
+            hetznercloud_WaitAction($params, $unassign['data']['action']['id'], 30);
+        }
         $delete = hetznercloud_Request($params, 'DELETE', "floating_ips/{$ip['id']}");
         if (!$delete['success']) {
             $errors[] = 'floating ip ' . $ip['id'] . ': ' . $delete['message'];
@@ -473,7 +487,7 @@ function hetznercloud_DestroyResources($params)
     }
 
     // Volumes
-    foreach (hetznercloud_Collection($params, 'volumes', 'volumes', ['label_selector' => $selector])['items'] as $volume) {
+    foreach ($list('volumes') as $volume) {
         $detach = hetznercloud_Request($params, 'POST', "volumes/{$volume['id']}/actions/detach");
         if (!empty($detach['data']['action']['id'])) {
             hetznercloud_WaitAction($params, $detach['data']['action']['id'], 60);
@@ -485,7 +499,7 @@ function hetznercloud_DestroyResources($params)
     }
 
     // Firewalls
-    foreach (hetznercloud_Collection($params, 'firewalls', 'firewalls', ['label_selector' => $selector])['items'] as $firewall) {
+    foreach ($list('firewalls') as $firewall) {
         if ($serverId) {
             hetznercloud_Request($params, 'POST', "firewalls/{$firewall['id']}/actions/remove_from_resources", [
                 'remove_from' => [['type' => 'server', 'server' => ['id' => (int) $serverId]]],
@@ -495,17 +509,17 @@ function hetznercloud_DestroyResources($params)
     }
 
     // Private networks
-    foreach (hetznercloud_Collection($params, 'networks', 'networks', ['label_selector' => $selector])['items'] as $network) {
+    foreach ($list('networks') as $network) {
         hetznercloud_DeleteOrNote($params, "networks/{$network['id']}", $errors);
     }
 
     // Snapshots / custom images
-    foreach (hetznercloud_Collection($params, 'images', 'images', ['label_selector' => $selector, 'type' => 'snapshot'])['items'] as $image) {
+    foreach ($list('images', ['type' => 'snapshot']) as $image) {
         hetznercloud_DeleteOrNote($params, "images/{$image['id']}", $errors);
     }
 
     // SSH keys
-    foreach (hetznercloud_Collection($params, 'ssh_keys', 'ssh_keys', ['label_selector' => $selector])['items'] as $key) {
+    foreach ($list('ssh_keys') as $key) {
         hetznercloud_DeleteOrNote($params, "ssh_keys/{$key['id']}", $errors);
     }
 
